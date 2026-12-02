@@ -1,0 +1,70 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Build / empaquetado
+out/
+dist/
+release/
+build/
+*.tsbuildinfo
+
+# Electron
+*.log
+logs/
+diagnostics/
+screenshots/
+capturas/
+artifacts/
+userData/
+
+# Base de datos local y datos sensibles
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+storage/
+
+# Perfiles de navegador / sesiones
+browser-profile/
+browser-profiles/
+profiles/
+playwright/.auth/
+.playwright/
+cookies/
+tokens/
+
+# Claves y secretos
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+secret*
+secrets/
+
+# Configuracion local
+*.local
+.local/
+config.json
+
+# Pruebas
+coverage/
+test-results/
+playwright-report/
+blob-report/
+tests/.tmp/
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp

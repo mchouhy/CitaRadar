@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8" /><title>Datos personales con campo nuevo</title></head>
+  <body>
+    <form>
+      <input type="radio" id="rdbTipoDocDni" name="tipoDoc" checked />
+      <input type="radio" id="rdbTipoDocPas" name="tipoDoc" />
+      <input id="txtIdCitado" name="txtIdCitado" maxlength="9" title="D.N.I." required />
+      <input id="txtDesCitado" name="txtDesCitado" maxlength="50" required />
+      <input id="txtAnnoCitado" name="txtAnnoCitado" type="number" required />
+      <select id="txtPaisNac" name="txtPaisNac" required>
+        <option value="0">Seleccionar ...</option>
+        <option value="1">ARGENTINA</option>
+      </select>
+      <input id="txtTelefono" name="txtTelefono" required />
+    </form>
+  </body>
+</html>

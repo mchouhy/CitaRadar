@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="es">
+  <head><meta charset="utf-8" /><title>Datos personales</title></head>
+  <body>
+    <form>
+      <h1>Datos del solicitante</h1>
+      <label for="rdbTipoDocDni">D.N.I.</label>
+      <input type="radio" id="rdbTipoDocDni" name="tipoDoc" checked />
+      <label for="rdbTipoDocPas">Pasaporte</label>
+      <input type="radio" id="rdbTipoDocPas" name="tipoDoc" />
+
+      <label for="txtIdCitado">Documento</label>
+      <input id="txtIdCitado" name="txtIdCitado" maxlength="9" title="D.N.I." required />
+
+      <label for="txtDesCitado">Nombre y apellidos</label>
+      <input id="txtDesCitado" name="txtDesCitado" maxlength="50" required />
+
+      <label for="txtAnnoCitado">Año de nacimiento</label>
+      <input id="txtAnnoCitado" name="txtAnnoCitado" type="number" min="1900" max="2999" required />
+
+      <label for="txtPaisNac">País</label>
+      <select id="txtPaisNac" name="txtPaisNac" required>
+        <option value="0">Seleccionar ...</option>
+        <option value="1">ARGENTINA</option>
+        <option value="2">MARRUECOS</option>
+        <option value="3">COLOMBIA</option>
+      </select>
+
+      <input type="button" id="btnAceptar" value="Aceptar" />
+      <input type="button" id="btnVolver" value="Volver" />
+    </form>
+    <script>
+      function applyDocumentType(kind) {
+        const input = document.getElementById('txtIdCitado')
+        if (kind === 'dni') {
+          input.maxLength = 9
+          input.title = 'D.N.I.'
+          document.getElementById('rdbTipoDocDni').checked = true
+        } else {
+          input.maxLength = 14
+          input.title = 'PASAPORTE'
+          document.getElementById('rdbTipoDocPas').checked = true
+        }
+      }
+      document.getElementById('rdbTipoDocDni').addEventListener('change', function () {
+        applyDocumentType('dni')
+      })
+      document.getElementById('rdbTipoDocPas').addEventListener('change', function () {
+        applyDocumentType('passport')
+      })
+    </script>
+  </body>
+</html>

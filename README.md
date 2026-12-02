@@ -4,28 +4,36 @@
 
 **Detecta disponibilidad. Gestiona solicitantes. No pierdas de vista las citas.**
 
-CitaRadar es una aplicación de escritorio multiplataforma diseñada para monitorizar la disponibilidad de citas previas en el portal oficial de la Administración española (ICP Plus).
+CitaRadar es una aplicación de escritorio multiplataforma para monitorizar la disponibilidad de citas previas en el portal oficial ICP Plus.
 
-El proyecto nace con el objetivo de simplificar el seguimiento de citas de Extranjería, automatizando la navegación y las comprobaciones de disponibilidad, con una interfaz centralizada para gestionar solicitantes y monitorizaciones.
+La primera implementación cubre **Madrid · Policía Nacional · POLICIA-ASIGNACIÓN DE N.I.E. (`4031`)**. El motor recorre el flujo, detecta si hay citas y se detiene cuando encuentra una señal de posible disponibilidad.
 
-> 🚧 **Proyecto en desarrollo.** La primera versión se centrará en el procedimiento de asignación de NIE en Madrid. La arquitectura está pensada para incorporar progresivamente nuevos trámites y provincias.
+> **Estado:** implementación funcional en local, con pruebas automáticas sobre HTML simulado. **El flujo no se ha validado todavía contra el portal real.** No se automatiza la reserva.
 
 ---
 
-## ✨ Características previstas
+## ✨ Funcionalidades implementadas
 
-- 🔎 **Monitorización automática:** comprobación periódica de disponibilidad de citas.
-- 👥 **Gestión de solicitantes:** perfiles reutilizables con los datos necesarios para cada procedimiento.
-- 📋 **Múltiples monitorizaciones:** gestión centralizada de diferentes búsquedas.
-- 🔔 **Notificaciones:** avisos cuando se detecte disponibilidad.
-- 🌐 **Navegador integrado con la automatización:** seguimiento visual del proceso mediante Playwright.
-- 🔐 **Privacidad local:** almacenamiento de información en el propio equipo.
-- 🧩 **Arquitectura extensible:** preparada para incorporar distintos trámites y provincias.
-- 🖥️ **Multiplataforma:** objetivo de compatibilidad con Windows y macOS.
+- 🔎 **Monitorización automática** con intervalos configurables, jitter y backoff.
+- 👥 **Gestión de solicitantes** con datos cifrados en SQLite.
+- 📋 **Múltiples monitorizaciones** y una sola sesión de navegador activa.
+- 🔔 **Notificaciones nativas** al detectar disponibilidad.
+- 🌐 **Navegador visible** (Playwright + perfil propio) para seguimiento y continuación manual.
+- 🛑 **Parada segura** ante CAPTCHA, bloqueo, sesión expirada, pantalla desconocida o campo nuevo.
+- 🔒 **Sesión conservada** tras disponibilidad: hay que cerrar el navegador antes de iniciar otra monitorización o refrescar países.
+- 🧾 **Historial de comprobaciones** con capturas de diagnóstico cuando aplica.
+- 🔐 **Privacidad local**: cifrado AES-256-GCM y clave protegida con `safeStorage` cuando está disponible.
+- 🧩 **Arquitectura por procedimientos** para añadir nuevas provincias y trámites.
 
-## 🎯 Primer objetivo: Madrid
+## 🚫 Qué no hace
 
-La primera versión se desarrollará para el siguiente procedimiento:
+- No selecciona fecha, hora ni oficina concreta.
+- No confirma ni reserva citas.
+- No resuelve CAPTCHA ni elude bloqueos o límites del portal.
+- No envía datos personales a servicios externos.
+- No garantiza que el portal mantenga sus selectores o comportamiento.
+
+## 🎯 Primer procedimiento
 
 | Parámetro | Configuración |
 |---|---|
@@ -34,106 +42,136 @@ La primera versión se desarrollará para el siguiente procedimiento:
 | Trámite | POLICIA-ASIGNACIÓN DE N.I.E. |
 | Código | `4031` |
 | Oficina | Cualquier oficina |
+| Documentación | [`docs/procedures/madrid/policia-asignacion-nie`](docs/procedures/madrid/policia-asignacion-nie/README.md) |
 
-### ¿Cómo funcionará?
+### Flujo
 
 ```text
-┌──────────────────────────────┐
-│       Crear monitorización   │
-│                              │
-│ Seleccionar solicitante      │
-│ Seleccionar procedimiento    │
-└──────────────┬───────────────┘
-               │
-               ▼
-┌──────────────────────────────┐
-│    Navegación automatizada   │
-│                              │
-│ Provincia → Oficina → Trámite│
-│ Datos personales             │
-└──────────────┬───────────────┘
-               │
-               ▼
-┌──────────────────────────────┐
-│     Solicitar cita           │
-│                              │
-│ Comprobar disponibilidad     │
-└──────────────┬───────────────┘
-               │
-        ┌──────┴──────┐
-        ▼             ▼
-   Sin citas      Disponibilidad
-        │             │
-        ▼             ▼
-   Reintentar     🔔 Notificar
-   más adelante   Detener proceso
+Crear monitorización
+        │
+        ▼
+Provincia → Oficina → Trámite → Datos personales
+        │
+        ▼
+Solicitar cita
+        │
+   ┌────┴─────────────┐
+   ▼                  ▼
+Sin citas        Posible disponibilidad
+   │                  │
+   ▼                  ▼
+Esperar y        Detener + notificar
+reintentar       conservar navegador
                       │
                       ▼
-                Continuación
-                  manual
+              Continuación manual
 ```
 
-Cuando se detecte disponibilidad, CitaRadar detendrá la monitorización, notificará al usuario y mantendrá abierta la sesión del navegador para que pueda continuar manualmente con la selección y confirmación de la cita.
-
-**La reserva no se automatizará en la primera versión.**
+Al detectar disponibilidad, CitaRadar detiene el bucle, notifica y **mantiene abierta la sesión** para que la persona usuaria continúe manualmente.
 
 ## 🧱 Tecnologías
 
-La arquitectura prevista combina tecnologías web modernas con automatización de navegador y ejecución local.
-
-| Tecnología | Utilización |
+| Tecnología | Uso |
 |---|---|
 | Electron | Aplicación de escritorio |
-| React | Interfaz de usuario |
-| TypeScript | Desarrollo tipado |
-| Tailwind CSS | Diseño de interfaz |
-| Node.js | Lógica de aplicación |
+| React + TypeScript | Interfaz y lógica tipada |
+| Tailwind CSS 4 | Diseño de interfaz |
 | Playwright | Automatización del navegador |
-| SQLite | Base de datos local |
+| better-sqlite3 | Persistencia local |
+| electron-vite | Build de main, preload y renderer |
+| Vitest | Pruebas unitarias e integración simulada |
+| electron-builder | Empaquetado |
 
-## 🗺️ Roadmap
+## 🚀 Puesta en marcha
 
-- [ ] Diseño de arquitectura y estructura del proyecto.
-- [ ] Configuración de Electron, React y TypeScript.
-- [ ] Base de datos SQLite.
-- [ ] Gestión de perfiles de solicitantes.
-- [ ] Interfaz de dashboard.
-- [ ] Motor de automatización con Playwright.
-- [ ] Workflow Madrid – Asignación de NIE.
-- [ ] Detección de disponibilidad.
-- [ ] Notificaciones del sistema.
-- [ ] Historial de monitorizaciones.
-- [ ] Pruebas y documentación.
-- [ ] Empaquetado para Windows.
-- [ ] Empaquetado para macOS.
-- [ ] Incorporación progresiva de nuevos procedimientos.
+Requisitos: Node.js 20+ y npm.
+
+```powershell
+npm install
+npm run playwright:install
+npm run rebuild:electron
+npm run dev
+```
+
+`better-sqlite3` es un módulo nativo. La compilación para Node (pruebas) y para Electron (aplicación) no es la misma:
+
+```powershell
+npm run rebuild:electron   # antes de ejecutar la app
+npm run rebuild:node       # antes de ejecutar los tests
+```
+
+## 🧪 Pruebas y verificación
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+```
+
+Estado actual: **36 pruebas en 6 archivos**, sobre fixtures HTML que reproducen las pantallas conocidas. Incluyen cifrado, repositorios SQLite, reglas de decisión, detección de pantallas, tipos de documento, campos desconocidos, CAPTCHA, parada del runner y conservación del navegador.
+
+> Las pruebas con Playwright necesitan Chromium: `npm run playwright:install`.
+
+## 🗂️ Arquitectura
+
+```text
+src/
+  core/          errores, logger, esperas, motor Playwright, navegador, notificaciones
+  procedures/    contrato y workflows por provincia/trámite
+  applicants/    validación y servicio de solicitantes
+  monitoring/    decisiones, runner, servicio y nacionalidades
+  database/      SQLite, cifrado, claves y repositorios
+  main/          proceso principal Electron, IPC, ventana, notificador
+  preload/       API segura expuesta al renderer
+  renderer/      interfaz React
+  shared/        tipos, constantes, contrato IPC y validación compartida
+tests/
+  fixtures/      pantallas HTML simuladas
+docs/
+  procedures/    documentación de cada procedimiento
+```
+
+Principios:
+
+- Los selectores viven en el procedimiento, no en la interfaz.
+- Las decisiones de monitorización son funciones puras y testeables.
+- La UI nunca recibe el contenido de datos personales desde logs.
+- El proceso principal es el único que accede a base de datos, cifrado y navegador.
 
 ## 🔒 Privacidad y uso responsable
 
-CitaRadar está concebido para funcionar localmente en el equipo del usuario.
+- Los datos de solicitantes se cifran antes de guardarse en SQLite.
+- La clave se protege con el almacén seguro del sistema cuando está disponible; si no, se guarda en un archivo local restringido y se registra una advertencia sin incluir la clave.
+- Los logs no incluyen nombre, documento, nacionalidad ni contenido de páginas.
+- Las comprobaciones usan intervalos mínimos y espera progresiva ante errores.
+- Ante CAPTCHA, bloqueo, sesión expirada o pantalla desconocida se detiene la automatización y se pide intervención manual.
+- No se implementan técnicas de evasión de detección.
+- El uso debe respetar las condiciones del portal oficial.
 
-Principios del proyecto:
+## 🗺️ Roadmap
 
-- Los datos personales de los solicitantes deben almacenarse localmente y protegerse mediante cifrado.
-- No se deben transmitir datos personales a servicios externos.
-- No se deben incluir datos personales, cookies, tokens o credenciales en el repositorio.
-- Las comprobaciones deben realizarse con intervalos prudentes.
-- No se deben eludir CAPTCHA, bloqueos, límites ni mecanismos de protección del portal.
-- Ante errores o pantallas desconocidas, la automatización debe detenerse y solicitar intervención manual.
-
-El uso de la aplicación deberá respetar las condiciones y restricciones aplicables al portal oficial.
+- [x] Arquitectura y estructura del proyecto.
+- [x] Configuración de Electron, React y TypeScript.
+- [x] Base de datos SQLite, cifrado y repositorios.
+- [x] Gestión de perfiles de solicitantes.
+- [x] Interfaz de dashboard, solicitantes, monitorizaciones, historial y ajustes.
+- [x] Motor de automatización con Playwright.
+- [x] Workflow Madrid – Asignación de NIE.
+- [x] Detección conservadora de disponibilidad.
+- [x] Notificaciones del sistema.
+- [x] Historial de comprobaciones.
+- [x] Pruebas simuladas y documentación del procedimiento.
+- [x] Configuración de empaquetado con electron-builder.
+- [ ] Generación y prueba de instaladores en Windows y macOS.
+- [ ] Validación manual del flujo completo contra el portal real.
+- [ ] Empaquetado de navegadores Playwright en el instalador.
+- [ ] Incorporación progresiva de nuevos procedimientos.
 
 ## ⚖️ Aviso legal
 
 CitaRadar es un proyecto independiente y no está afiliado, respaldado ni desarrollado por el Ministerio del Interior, la Policía Nacional ni ninguna otra Administración pública española.
 
-El proyecto tiene una finalidad de asistencia y monitorización. No garantiza la disponibilidad de citas ni sustituye los procedimientos oficiales de solicitud y reserva.
-
-## 📌 Estado del proyecto
-
-**En fase inicial de desarrollo.**
-
-La primera versión está centrada en Madrid y en el procedimiento de asignación de NIE. Las funcionalidades descritas como previstas o incluidas en el roadmap todavía pueden no estar implementadas.
+No garantiza la disponibilidad de citas ni sustituye los procedimientos oficiales de solicitud y reserva.
 
 <p align="center">
   <strong>🛰️ CitaRadar</strong><br/>
