@@ -62,12 +62,13 @@ export function validateApplicantInput(
     }
   }
 
+  const currentYear = new Date().getFullYear()
   if (typeof birthYear !== 'number' || !Number.isInteger(birthYear)) {
     issues.push({ field: 'birthYear', message: 'El año de nacimiento es obligatorio.' })
-  } else if (birthYear < 1900 || birthYear > 2999) {
+  } else if (birthYear < 1900 || birthYear > currentYear) {
     issues.push({
       field: 'birthYear',
-      message: 'El año de nacimiento debe estar entre 1900 y 2999.'
+      message: `El año de nacimiento debe estar entre 1900 y ${currentYear}.`
     })
   }
 

@@ -37,6 +37,12 @@ function isTimeoutError(error: unknown): boolean {
   return error instanceof Error && /timeout/i.test(`${error.name} ${error.message}`)
 }
 
+function safeReason(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown'
+  const message = error.message.replace(/\s+/g, ' ').trim()
+  return message.length > 240 ? `${message.slice(0, 240)}…` : message
+}
+
 export class AutomationEngine {
   private readonly logger: Logger
   private readonly screenTimeoutMs: number
@@ -77,8 +83,9 @@ export class AutomationEngine {
     page.setDefaultTimeout(this.actionTimeoutMs)
     page.setDefaultNavigationTimeout(this.navigationTimeoutMs)
 
+    let response
     try {
-      await page.goto(procedure.metadata.entryUrl, {
+      response = await page.goto(procedure.metadata.entryUrl, {
         waitUntil: 'domcontentloaded',
         timeout: this.navigationTimeoutMs
       })
@@ -86,7 +93,21 @@ export class AutomationEngine {
       if (isTimeoutError(error)) {
         throw new TimeoutError('entry', 'No se ha podido cargar la página inicial del portal.')
       }
-      throw new NavigationError('No se ha podido acceder a la página inicial del portal.')
+      throw new NavigationError('No se ha podido acceder a la página inicial del portal.', {
+        stage: 'entry',
+        reason: safeReason(error)
+      })
+    }
+
+    if (response && !response.ok()) {
+      const status = response.status()
+      if (status === 403 || status === 429) {
+        throw new BlockedError(`El portal ha rechazado el acceso con el estado HTTP ${status}.`)
+      }
+      throw new NavigationError(
+        `El portal ha devuelto el estado HTTP ${status} al acceder a la página inicial.`,
+        { stage: 'entry', status }
+      )
     }
 
     const stages = procedure.stages.slice(0, Math.max(0, stageCount))

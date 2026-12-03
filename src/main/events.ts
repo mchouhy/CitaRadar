@@ -12,7 +12,13 @@ export class AppEvents {
   }
 
   emitMonitoringUpdate(update: MonitoringUpdate): void {
-    for (const handler of this.monitoringHandlers) handler(update)
+    for (const handler of this.monitoringHandlers) {
+      try {
+        handler(update)
+      } catch {
+        continue
+      }
+    }
   }
 
   onNotification(handler: Handler<AppNotification>): () => void {
@@ -21,6 +27,12 @@ export class AppEvents {
   }
 
   emitNotification(notification: AppNotification): void {
-    for (const handler of this.notificationHandlers) handler(notification)
+    for (const handler of this.notificationHandlers) {
+      try {
+        handler(notification)
+      } catch {
+        continue
+      }
+    }
   }
 }

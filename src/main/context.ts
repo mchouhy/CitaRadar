@@ -54,6 +54,8 @@ export async function createAppContext(): Promise<AppContext> {
     logger
   )
 
+  monitoringService.reconcileInterrupted()
+
   const browserManager = new BrowserManager(logger)
   const engine = new AutomationEngine({ logger })
   const notifier = new ElectronNotifier(logger, (notification) =>

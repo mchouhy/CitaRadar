@@ -9,7 +9,8 @@ import {
   OnlyOneSessionError,
   ScreenNotRecognizedError,
   SessionExpiredError,
-  TimeoutError
+  TimeoutError,
+  UnknownRequiredFieldError
 } from '@core/errors'
 import type { Logger } from '@core/logger'
 import { applyJitter, backoffMs, safeUrl } from '@core/async'
@@ -41,6 +42,7 @@ import { decideNextAction } from './decisions'
 
 export interface MonitoringStore {
   getById(id: string): Monitoring | null
+  list(): Monitoring[]
   updateStatus(id: string, patch: StatusPatch): void
 }
 
@@ -87,41 +89,81 @@ function toCheckOutcome(outcome: ProcedureOutcome): CheckOutcome {
   return outcome.kind
 }
 
-function classifyError(error: unknown): { outcome: CheckOutcome; message: string } {
+interface ClassifiedError {
+  outcome: CheckOutcome
+  message: string
+  stage: string | null
+}
+
+function stageFromDetails(error: AppError): string | null {
+  const stage = error.details.stage
+  return typeof stage === 'string' ? stage : null
+}
+
+function diagnosticReason(error: unknown): string {
+  if (error instanceof AppError) {
+    const reason = error.details.reason
+    if (typeof reason === 'string') {
+      return reason.replace(/\s+/g, ' ').slice(0, 240)
+    }
+    const status = error.details.status
+    if (typeof status === 'number') return `HTTP ${status}`
+    return error.code
+  }
+  return 'unknown'
+}
+
+function classifyError(error: unknown): ClassifiedError {
   if (error instanceof ScreenNotRecognizedError) {
     return {
       outcome: 'unknown_screen',
       message:
-        'No se ha reconocido una pantalla del portal. Se ha guardado una captura local para diagnóstico.'
+        'No se ha reconocido una pantalla del portal. Se ha guardado una captura local para diagnóstico.',
+      stage: error.stage
+    }
+  }
+  if (error instanceof UnknownRequiredFieldError) {
+    return {
+      outcome: 'unknown_screen',
+      message:
+        'El portal ha mostrado campos obligatorios no contemplados en el perfil. Es necesaria una revisión manual.',
+      stage: null
     }
   }
   if (error instanceof CaptchaDetectedError) {
     return {
       outcome: 'captcha',
-      message: 'Se ha detectado un CAPTCHA o verificación anti-automatización.'
+      message: 'Se ha detectado un CAPTCHA o verificación anti-automatización.',
+      stage: null
     }
   }
   if (error instanceof BlockedError) {
     return {
       outcome: 'blocked',
-      message: 'El portal muestra indicios de bloqueo o límite de peticiones.'
+      message: error.message,
+      stage: null
     }
   }
   if (error instanceof SessionExpiredError) {
-    return { outcome: 'session_expired', message: 'La sesión del portal ha expirado.' }
+    return { outcome: 'session_expired', message: 'La sesión del portal ha expirado.', stage: null }
   }
   if (error instanceof TimeoutError) {
-    return { outcome: 'timeout', message: error.message }
+    return { outcome: 'timeout', message: error.message, stage: stageFromDetails(error) }
   }
   if (error instanceof NavigationError) {
-    return { outcome: 'navigation_error', message: error.message }
+    return {
+      outcome: 'navigation_error',
+      message: error.message,
+      stage: stageFromDetails(error)
+    }
   }
   if (error instanceof AppError && error.code === 'VALIDATION_ERROR') {
-    return { outcome: 'error', message: 'El perfil del solicitante no es válido.' }
+    return { outcome: 'error', message: 'El perfil del solicitante no es válido.', stage: null }
   }
   return {
     outcome: 'error',
-    message: 'Ha ocurrido un error inesperado durante la comprobación.'
+    message: 'Ha ocurrido un error inesperado durante la comprobación.',
+    stage: null
   }
 }
 
@@ -145,77 +187,107 @@ export class MonitorRunner {
     }
     if (this.currentId === monitoringId) return
 
-    if (this.deps.browser.isOpen()) {
+    if (!this.deps.browser.tryReserve()) {
       throw new AppError(
         'BROWSER_OPEN',
         'Hay un navegador abierto. Ciérralo antes de iniciar otra monitorización para no perder la sesión actual.'
       )
     }
 
-    const monitoring = this.deps.monitorings.getById(monitoringId)
-    if (!monitoring) {
-      throw new AppError('NOT_FOUND', 'La monitorización no existe.')
-    }
+    let run!: ActiveRun
+    let procedure!: ProcedureDefinition
+    try {
+      const monitoring = this.deps.monitorings.getById(monitoringId)
+      if (!monitoring) {
+        throw new AppError('NOT_FOUND', 'La monitorización no existe.')
+      }
 
-    const applicant = this.deps.applicants.getById(monitoring.applicantId)
-    if (!applicant) {
-      throw new AppError('NOT_FOUND', 'El solicitante de la monitorización no existe.')
-    }
+      const applicant = this.deps.applicants.getById(monitoring.applicantId)
+      if (!applicant) {
+        throw new AppError('NOT_FOUND', 'El solicitante de la monitorización no existe.')
+      }
 
-    const procedure = this.deps.registry.get(monitoring.procedureId)
-    if (!procedure) {
-      throw new AppError('NOT_FOUND', 'El procedimiento de la monitorización no está disponible.')
-    }
+      const foundProcedure = this.deps.registry.get(monitoring.procedureId)
+      if (!foundProcedure) {
+        throw new AppError('NOT_FOUND', 'El procedimiento de la monitorización no está disponible.')
+      }
+      procedure = foundProcedure
 
-    const validation = validateApplicantInput(applicant)
-    if (!validation.valid) {
-      throw new AppError(
-        'VALIDATION_ERROR',
-        `El perfil del solicitante no es válido: ${formatValidationIssues(validation.issues)}`
-      )
-    }
+      const validation = validateApplicantInput(applicant)
+      if (!validation.valid) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `El perfil del solicitante no es válido: ${formatValidationIssues(validation.issues)}`
+        )
+      }
 
-    const run: ActiveRun = {
-      id: monitoringId,
-      cancelled: false,
-      session: null,
-      timer: null,
-      wake: null,
-      consecutiveErrors: 0,
-      status: 'running',
-      lastOutcome: monitoring.lastOutcome,
-      lastCheckAt: monitoring.lastCheckAt,
-      nextCheckAt: null
-    }
+      run = {
+        id: monitoringId,
+        cancelled: false,
+        session: null,
+        timer: null,
+        wake: null,
+        consecutiveErrors: 0,
+        status: 'running',
+        lastOutcome: monitoring.lastOutcome,
+        lastCheckAt: monitoring.lastCheckAt,
+        nextCheckAt: null
+      }
 
-    this.active = run
-    this.currentId = monitoringId
+      this.active = run
+      this.currentId = monitoringId
 
-    this.deps.monitorings.updateStatus(monitoringId, { status: 'running', lastError: null })
-    this.emit(
-      monitoringId,
-      'running',
-      monitoring.lastOutcome,
-      monitoring.lastCheckAt,
-      null,
-      'Iniciando monitorización...'
-    )
-    this.deps.logger.info('Monitorización iniciada', { monitoringId })
-
-    void this.loop(run, procedure).catch((error: unknown) => {
-      this.deps.logger.error('Fallo no controlado en el bucle de monitorización', {
-        monitoringId,
-        reason: error instanceof AppError ? error.code : 'unknown'
-      })
+      this.deps.monitorings.updateStatus(monitoringId, { status: 'running', lastError: null })
       this.emit(
         monitoringId,
-        'error',
-        'error',
-        this.nowIso(),
+        'running',
+        monitoring.lastOutcome,
+        monitoring.lastCheckAt,
         null,
-        'La monitorización se ha detenido por un error interno.'
+        'Iniciando monitorización...'
       )
+      this.deps.logger.info('Monitorización iniciada', { monitoringId })
+    } catch (error) {
+      this.active = null
+      this.currentId = null
+      this.deps.browser.release()
+      throw error
+    }
+
+    void this.loop(run, procedure).catch((error: unknown) => {
+      void this.handleLoopFailure(run, error)
     })
+  }
+
+  private async handleLoopFailure(run: ActiveRun, error: unknown): Promise<void> {
+    this.deps.logger.error('Fallo no controlado en el bucle de monitorización', {
+      monitoringId: run.id,
+      reason: error instanceof AppError ? error.code : 'unknown'
+    })
+
+    if (run.session && !run.session.isClosed()) {
+      try {
+        await run.session.close()
+      } catch {
+        this.deps.logger.warn('No se pudo cerrar la sesión tras un fallo del bucle', {
+          monitoringId: run.id
+        })
+      }
+      run.session = null
+    }
+
+    const message = 'La monitorización se ha detenido por un error interno.'
+    try {
+      this.deps.monitorings.updateStatus(run.id, {
+        status: 'error',
+        lastCheckAt: this.nowIso(),
+        lastOutcome: 'error',
+        lastError: message
+      })
+      this.emit(run.id, 'error', 'error', this.nowIso(), null, message)
+    } catch {
+      this.deps.logger.warn('No se pudo persistir el error del bucle', { monitoringId: run.id })
+    }
   }
 
   private async loop(run: ActiveRun, procedure: ProcedureDefinition): Promise<void> {
@@ -237,9 +309,14 @@ export class MonitorRunner {
         let url: string | null = null
         let stage: string | null = null
         let screenshotPath: string | null = null
+        let session: BrowserSession | null = null
 
         try {
-          const session = await this.ensureSession(run, settings)
+          session = await this.ensureSession(run, settings)
+          if (run.cancelled) {
+            await this.closeSession(run)
+            return
+          }
           const result = await this.deps.engine.run(
             procedure,
             this.buildContext(applicant, monitoring, procedure),
@@ -254,17 +331,27 @@ export class MonitorRunner {
           const classified = classifyError(error)
           outcome = classified.outcome
           message = classified.message
+          stage = classified.stage
 
           if (error instanceof ScreenNotRecognizedError) {
             stage = error.stage
             url = safeUrl(error.url) || null
             screenshotPath = error.screenshotPath
+          } else if (session && !session.isClosed()) {
+            try {
+              url = safeUrl(session.page.url()) || url
+            } catch {
+              this.deps.logger.warn('No se pudo leer la URL de la sesión', {
+                monitoringId: run.id
+              })
+            }
           }
 
-          await this.closeSession(run)
-          this.deps.logger.warn('Comprobación fallida', {
+          this.deps.logger.warn('Comprobación fallida; la sesión se conserva para revisión', {
             monitoringId: run.id,
-            outcome
+            outcome,
+            stage: classified.stage ?? 'unknown',
+            reason: diagnosticReason(error)
           })
         }
 
@@ -305,11 +392,17 @@ export class MonitorRunner {
           })
 
           if (settings.notificationsEnabled) {
-            this.deps.notifier.notify({
-              title: 'CitaRadar: posibles citas disponibles',
-              body: 'Se ha detectado una pantalla distinta a la de ausencia de citas. El navegador se mantiene abierto para que continúes manualmente.',
-              kind: 'availability'
-            })
+            try {
+              this.deps.notifier.notify({
+                title: 'CitaRadar: posibles citas disponibles',
+                body: 'Se ha detectado una pantalla distinta a la de ausencia de citas. El navegador se mantiene abierto para que continúes manualmente.',
+                kind: 'availability'
+              })
+            } catch {
+              this.deps.logger.warn('No se pudo enviar la notificación de disponibilidad', {
+                monitoringId: run.id
+              })
+            }
           }
 
           run.cancelled = true
@@ -318,7 +411,6 @@ export class MonitorRunner {
 
         if (action === 'needs_intervention') {
           this.markIntervention(run, outcome, message)
-          await this.closeSession(run)
           return
         }
 
@@ -353,6 +445,7 @@ export class MonitorRunner {
         this.currentId = null
         this.active = null
       }
+      this.deps.browser.release()
     }
   }
 
@@ -382,12 +475,32 @@ export class MonitorRunner {
     }
   }
 
+  isBrowserOpen(): boolean {
+    return this.deps.browser.isOpen()
+  }
+
   async closeBrowser(): Promise<void> {
     if (this.active) {
       await this.stop(this.active.id)
       return
     }
+
+    const preserved = this.deps.monitorings
+      .list()
+      .filter((item) => item.status === 'found' || item.status === 'needs_intervention')
     await this.deps.browser.closeCurrent()
+
+    for (const monitoring of preserved) {
+      this.deps.monitorings.updateStatus(monitoring.id, { status: 'stopped', lastError: null })
+      this.emit(
+        monitoring.id,
+        'stopped',
+        monitoring.lastOutcome,
+        monitoring.lastCheckAt,
+        null,
+        'Sesión conservada cerrada. El navegador se ha cerrado.'
+      )
+    }
   }
 
   getStatus(monitoringId: string) {

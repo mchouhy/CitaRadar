@@ -44,6 +44,10 @@ export class ApplicantService {
   }
 
   remove(id: string): void {
+    const existing = this.repository.getById(id)
+    if (!existing) {
+      throw new AppError('NOT_FOUND', 'El solicitante no existe.')
+    }
     this.repository.remove(id)
     this.logger.info('Solicitante eliminado', { applicantId: id })
   }

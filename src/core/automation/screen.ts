@@ -10,6 +10,8 @@ const SESSION_PATTERN =
   /sesi[oó]n\s+(ha\s+)?(expirado|caducado|no\s+v[aá]lida)|vuelva\s+a\s+iniciar\s+la\s+sesi[oó]n/i
 const CAPTCHA_PATTERN =
   /no\s+soy\s+un\s+robot|verificaci[oó]n\s+de\s+seguridad|introduce\s+el\s+c[oó]digo\s+(de\s+la\s+imagen|mostrado)/i
+const PORTAL_ERROR_PATTERN =
+  /intrusion\s+prevention|se\s+ha\s+producido\s+un\s+error|no\s+se\s+(ha|han)\s+podido|servicio\s+no\s+disponible|int[ée]ntelo\s+de\s+nuevo/i
 
 async function readVisibleText(page: Page): Promise<string> {
   try {
@@ -35,7 +37,7 @@ export async function hasCaptchaWidget(page: Page): Promise<boolean> {
 export async function detectBlockingState(page: Page): Promise<BlockingState> {
   const text = await readVisibleText(page)
   if (CAPTCHA_PATTERN.test(text) || (await hasCaptchaWidget(page))) return 'captcha'
-  if (BLOCKED_PATTERN.test(text)) return 'blocked'
+  if (BLOCKED_PATTERN.test(text) || PORTAL_ERROR_PATTERN.test(text)) return 'blocked'
   if (SESSION_PATTERN.test(text)) return 'session_expired'
   return null
 }

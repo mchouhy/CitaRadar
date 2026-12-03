@@ -71,6 +71,18 @@ export function Monitorings({
     [monitorings]
   )
 
+  const blockingId = useMemo(
+    () =>
+      monitorings.find(
+        (item) =>
+          item.status === 'running' ||
+          item.status === 'waiting' ||
+          item.status === 'found' ||
+          item.status === 'needs_intervention'
+      )?.id ?? null,
+    [monitorings]
+  )
+
   const selectedProcedure = procedures.find((item) => item.id === form.procedureId)
 
   useEffect(() => {
@@ -254,8 +266,9 @@ export function Monitorings({
             {monitorings.map((item) => {
               const isActive = item.status === 'running' || item.status === 'waiting'
               const isFound = item.status === 'found'
-              const blockedByOther = activeId !== null && activeId !== item.id
-              const canStart = !isActive && !isFound && !blockedByOther
+              const isIntervention = item.status === 'needs_intervention'
+              const blockedByOther = blockingId !== null && blockingId !== item.id
+              const canStart = !isActive && !isFound && !isIntervention && !blockedByOther
               const busy = busyId === item.id
 
               return (
@@ -310,6 +323,12 @@ export function Monitorings({
                             cita.
                           </p>
                         ) : null}
+                        {isIntervention ? (
+                          <p className="mt-2 text-xs font-medium text-amber-700">
+                            El navegador sigue abierto para revisión manual. Ciérralo antes de
+                            reintentar.
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 
@@ -324,7 +343,7 @@ export function Monitorings({
                         >
                           Detener
                         </Button>
-                      ) : isFound ? (
+                      ) : isFound || isIntervention ? (
                         <Button
                           variant="outline"
                           size="sm"

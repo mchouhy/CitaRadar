@@ -156,7 +156,15 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: PageId) => void }
             <SectionHeader
               title="Monitorizaciones activas"
               description="Sesiones en curso o en espera de la siguiente comprobación."
-              actions={<StatusPill status="running" />}
+              actions={
+                active.length > 0 ? (
+                  <StatusPill
+                    status={
+                      active.some((item) => item.status === 'waiting') ? 'waiting' : 'running'
+                    }
+                  />
+                ) : null
+              }
             />
           </div>
           <div className="divide-y divide-slate-100">

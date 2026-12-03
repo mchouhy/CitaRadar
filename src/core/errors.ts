@@ -72,8 +72,8 @@ export class CaptchaDetectedError extends AppError {
 }
 
 export class BlockedError extends AppError {
-  constructor() {
-    super('BLOCKED', 'El portal muestra indicios de bloqueo o límite de peticiones.')
+  constructor(message = 'El portal muestra indicios de bloqueo o límite de peticiones.') {
+    super('BLOCKED', message)
     this.name = 'BlockedError'
   }
 }

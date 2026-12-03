@@ -21,21 +21,43 @@ export interface OpenSessionOptions {
 
 class PlaywrightSession implements BrowserSession {
   private closed = false
+  private contextClosed = false
+  private readonly closeListeners = new Set<() => void>()
 
   constructor(
     readonly context: BrowserContext,
     readonly page: Page,
     readonly userDataDir: string,
     private readonly logger: Logger
-  ) {}
+  ) {
+    context.on('close', () => {
+      this.contextClosed = true
+      this.markClosed()
+    })
+    page.on('close', () => {
+      this.markClosed()
+    })
+  }
+
+  onClosed(listener: () => void): void {
+    this.closeListeners.add(listener)
+  }
+
+  private markClosed(): void {
+    if (this.closed) return
+    this.closed = true
+    for (const listener of this.closeListeners) {
+      listener()
+    }
+  }
 
   isClosed(): boolean {
     return this.closed
   }
 
   async close(): Promise<void> {
-    if (this.closed) return
-    this.closed = true
+    this.markClosed()
+    if (this.contextClosed) return
     try {
       await this.context.close()
     } catch (error) {
@@ -48,11 +70,26 @@ class PlaywrightSession implements BrowserSession {
 
 export class BrowserManager {
   private current: BrowserSession | null = null
+  private reserved = false
 
   constructor(private readonly logger: Logger) {}
 
   isOpen(): boolean {
     return this.current !== null && !this.current.isClosed()
+  }
+
+  isReserved(): boolean {
+    return this.reserved
+  }
+
+  tryReserve(): boolean {
+    if (this.reserved || this.isOpen()) return false
+    this.reserved = true
+    return true
+  }
+
+  release(): void {
+    this.reserved = false
   }
 
   getSession(): BrowserSession | null {
@@ -84,7 +121,7 @@ export class BrowserManager {
       const session = new PlaywrightSession(context, page, options.userDataDir, options.logger)
       this.current = session
 
-      context.on('close', () => {
+      session.onClosed(() => {
         if (this.current === session) this.current = null
       })
 
@@ -98,9 +135,10 @@ export class BrowserManager {
   }
 
   async closeCurrent(): Promise<void> {
-    if (!this.current) return
     const session = this.current
     this.current = null
+    this.reserved = false
+    if (!session) return
     await session.close()
     this.logger.info('Navegador cerrado')
   }

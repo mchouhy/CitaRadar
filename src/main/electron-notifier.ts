@@ -10,7 +10,13 @@ export class ElectronNotifier implements Notifier {
   ) {}
 
   notify(notification: AppNotification): void {
-    this.onNotification(notification)
+    try {
+      this.onNotification(notification)
+    } catch (error) {
+      this.logger.warn('No se ha podido reenviar la notificación a la interfaz', {
+        reason: error instanceof Error ? error.message : 'unknown'
+      })
+    }
 
     try {
       if (Notification.isSupported()) {

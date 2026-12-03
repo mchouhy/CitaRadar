@@ -2,7 +2,7 @@
 <html lang="es">
   <head><meta charset="utf-8" /><title>Datos personales</title></head>
   <body>
-    <form>
+    <form id="formDatos">
       <h1>Datos del solicitante</h1>
       <label for="rdbTipoDocDni">D.N.I.</label>
       <input type="radio" id="rdbTipoDocDni" name="tipoDoc" checked />
@@ -13,7 +13,13 @@
       <input id="txtIdCitado" name="txtIdCitado" maxlength="9" title="D.N.I." required />
 
       <label for="txtDesCitado">Nombre y apellidos</label>
-      <input id="txtDesCitado" name="txtDesCitado" maxlength="50" required />
+      <input
+        id="txtDesCitado"
+        name="txtDesCitado"
+        maxlength="50"
+        pattern="[a-zA-Z]*"
+        required
+      />
 
       <label for="txtAnnoCitado">Año de nacimiento</label>
       <input id="txtAnnoCitado" name="txtAnnoCitado" type="number" min="1900" max="2999" required />
@@ -26,10 +32,14 @@
         <option value="3">COLOMBIA</option>
       </select>
 
-      <input type="button" id="btnAceptar" value="Aceptar" />
+      <input type="button" id="btnEnviar" value="Aceptar" />
       <input type="button" id="btnVolver" value="Volver" />
     </form>
     <script>
+      window.__events = { input: 0, change: 0, blur: 0 }
+      window.__advanceClicked = false
+      window.__formValidAtClick = false
+
       function applyDocumentType(kind) {
         const input = document.getElementById('txtIdCitado')
         if (kind === 'dni') {
@@ -42,11 +52,39 @@
           document.getElementById('rdbTipoDocPas').checked = true
         }
       }
+
       document.getElementById('rdbTipoDocDni').addEventListener('change', function () {
         applyDocumentType('dni')
       })
       document.getElementById('rdbTipoDocPas').addEventListener('change', function () {
         applyDocumentType('passport')
+      })
+
+      for (const id of ['txtIdCitado', 'txtDesCitado', 'txtAnnoCitado', 'txtPaisNac']) {
+        const field = document.getElementById(id)
+        field.addEventListener('input', function () {
+          window.__events.input += 1
+        })
+        field.addEventListener('change', function () {
+          window.__events.change += 1
+        })
+        field.addEventListener('blur', function () {
+          window.__events.blur += 1
+        })
+      }
+
+      document.getElementById('btnEnviar').addEventListener('click', function () {
+        window.__advanceClicked = true
+        const name = document.getElementById('txtDesCitado').value
+        const requiredComplete = ['txtIdCitado', 'txtDesCitado', 'txtAnnoCitado', 'txtPaisNac'].every(
+          function (id) {
+            return document.getElementById(id).value !== ''
+          }
+        )
+        window.__formValidAtClick =
+          requiredComplete &&
+          !/\d/.test(name) &&
+          !/[!¿¡@#$%^&*()_+=\[\]{};':"\\|,.<>\/?]+/.test(name)
       })
     </script>
   </body>

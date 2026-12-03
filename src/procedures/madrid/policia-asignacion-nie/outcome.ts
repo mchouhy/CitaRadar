@@ -10,7 +10,10 @@ export interface OutcomeSignals {
   requestButtonVisible: boolean
   urlChanged: boolean
   newPageOpened: boolean
+  portalErrorVisible?: boolean
 }
+
+const UPCOMING_APPOINTMENTS_PATTERN = /en\s+breve.*nuevas\s+citas/i
 
 export const MESSAGES = {
   noAppointments: 'En este momento no hay citas disponibles.',
@@ -28,6 +31,14 @@ export function classifyOutcomeSignals(
     return { kind: 'no_appointments', message: MESSAGES.noAppointments }
   }
 
+  if (signals.portalErrorVisible) {
+    return {
+      kind: 'blocked',
+      message: 'El portal ha mostrado un error. La automatización se detiene para revisión manual.',
+      url
+    }
+  }
+
   if (signals.newPageOpened || signals.urlChanged || !signals.requestButtonVisible) {
     return {
       kind: 'availability',
@@ -38,6 +49,15 @@ export function classifyOutcomeSignals(
   }
 
   return null
+}
+
+async function hasUpcomingAppointmentsMessage(page: Page): Promise<boolean> {
+  try {
+    const text = await page.locator('body').innerText({ timeout: 1500 })
+    return UPCOMING_APPOINTMENTS_PATTERN.test(text)
+  } catch {
+    return false
+  }
 }
 
 function blockingOutcome(
@@ -95,6 +115,9 @@ export async function detectMadridNieOutcome(
       if (await isNoAppointmentsScreen(page)) {
         return { kind: 'no_appointments', message: MESSAGES.noAppointments }
       }
+      if (!(await isRequestButtonVisible(page)) && (await hasUpcomingAppointmentsMessage(page))) {
+        return { kind: 'no_appointments', message: MESSAGES.noAppointments }
+      }
       return {
         kind: 'availability',
         confidence: 'possible',
@@ -125,8 +148,11 @@ export async function detectMadridNieOutcome(
     return { kind: 'no_appointments', message: MESSAGES.noAppointments }
   }
 
-  if (await isRequestButtonVisible(page)) {
-    return { kind: 'unknown_screen', message: MESSAGES.unknown, url: safeUrl(page.url()) }
+  if ((await isRequestButtonVisible(page)) || (await hasUpcomingAppointmentsMessage(page))) {
+    if (await isRequestButtonVisible(page)) {
+      return { kind: 'unknown_screen', message: MESSAGES.unknown, url: safeUrl(page.url()) }
+    }
+    return { kind: 'no_appointments', message: MESSAGES.noAppointments }
   }
 
   return {

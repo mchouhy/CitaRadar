@@ -1,6 +1,7 @@
 import type { Page } from 'playwright'
 import type { ScreenDefinition } from '@procedures/contract'
 import { MADRID_NIE_SELECTORS as SEL } from './selectors'
+import { isPersonalDataAdvanceVisible, isRequestButtonVisible } from './navigation'
 
 async function isVisible(page: Page, selector: string): Promise<boolean> {
   try {
@@ -36,18 +37,33 @@ export async function isPersonalDataScreen(page: Page): Promise<boolean> {
   const hasDocument = await isVisible(page, SEL.documentNumber)
   const hasName = await isVisible(page, SEL.fullName)
   const hasNationality = await isVisible(page, SEL.nationalitySelect)
-  return hasDocument && hasName && hasNationality
+  return hasDocument && hasName && hasNationality && (await isPersonalDataAdvanceVisible(page))
 }
 
 export async function isAppointmentRequestScreen(page: Page): Promise<boolean> {
-  return isVisible(page, SEL.requestAppointmentButton)
+  return isRequestButtonVisible(page)
 }
 
 export async function isNoAppointmentsScreen(page: Page): Promise<boolean> {
-  const message = page.locator(SEL.noAppointmentsMessage).first()
-  if (!(await message.isVisible().catch(() => false))) return false
-  const text = await message.innerText().catch(() => '')
-  return /no\s+hay\s+citas\s+disponibles/i.test(text)
+  const messages = page.locator(SEL.noAppointmentsMessage)
+  const count = await messages.count().catch(() => 0)
+  const visibleTexts: string[] = []
+
+  for (let index = 0; index < count; index += 1) {
+    const message = messages.nth(index)
+    if (!(await message.isVisible().catch(() => false))) continue
+    visibleTexts.push((await message.innerText().catch(() => '')) ?? '')
+  }
+
+  if (visibleTexts.length === 0) return false
+  const text = visibleTexts.join(' ')
+  const noAppointments = /no\s+hay\s+citas\s+disponibles|no\s+quedan\s+citas\s+disponibles/i.test(
+    text
+  )
+  if (noAppointments) return true
+
+  const upcoming = /en\s+breve.*nuevas\s+citas/i.test(text)
+  return upcoming && !(await isRequestButtonVisible(page))
 }
 
 export const screens = {

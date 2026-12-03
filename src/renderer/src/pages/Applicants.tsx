@@ -65,6 +65,7 @@ export function Applicants() {
     applicants,
     nationalities,
     refreshApplicants,
+    refreshAll,
     refreshNationalities,
     notify,
     setError
@@ -78,6 +79,7 @@ export function Applicants() {
   const [saving, setSaving] = useState(false)
   const [refreshingCountries, setRefreshingCountries] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<Applicant | null>(null)
+  const currentYear = new Date().getFullYear()
 
   const nationalitiesById = useMemo(
     () => new Map(nationalities.map((option) => [option.code, option.label])),
@@ -116,11 +118,12 @@ export function Applicants() {
         kind: 'info'
       })
     } catch (cause) {
-      setFormError(
+      const message =
         cause instanceof Error
           ? cause.message
           : 'No se ha podido cargar el listado de países.'
-      )
+      setFormError(message)
+      notify({ title: 'No se pudo actualizar el listado', body: message, kind: 'error' })
     } finally {
       setRefreshingCountries(false)
     }
@@ -175,7 +178,7 @@ export function Applicants() {
     if (!pendingDelete) return
     try {
       await api().applicants.remove(pendingDelete.id)
-      await refreshApplicants()
+      await refreshAll()
       setPendingDelete(null)
       notify({
         title: 'Solicitante eliminado',
@@ -396,13 +399,13 @@ export function Applicants() {
               htmlFor="birthYear"
               required
               error={errors.birthYear}
-              hint="Cuatro cifras, entre 1900 y 2999."
+              hint={`Cuatro cifras, entre 1900 y ${currentYear}.`}
             >
               <input
                 id="birthYear"
                 type="number"
                 min={1900}
-                max={2999}
+                max={currentYear}
                 className={inputClass}
                 value={form.birthYear}
                 onChange={(event) => update({ birthYear: event.target.value })}
@@ -414,7 +417,7 @@ export function Applicants() {
             label="País de nacionalidad"
             htmlFor="nationality"
             required
-            error={errors.nationalityCode}
+            error={errors.nationalityCode ?? errors.nationalityLabel}
             hint="El listado se obtiene del propio portal ICP Plus."
           >
             <select

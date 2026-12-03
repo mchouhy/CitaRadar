@@ -1,4 +1,4 @@
-import type { Page } from 'playwright'
+import type { Locator, Page } from 'playwright'
 import { findUnknownRequiredFields } from '@core/automation/required-fields'
 import { TimeoutError, UnknownRequiredFieldError } from '@core/errors'
 import type { ProcedureApplicantData } from '@procedures/contract'
@@ -13,14 +13,6 @@ const requestBaselines = new WeakMap<Page, RequestBaseline>()
 
 export function getRequestBaseline(page: Page): RequestBaseline | undefined {
   return requestBaselines.get(page)
-}
-
-async function isVisible(page: Page, selector: string): Promise<boolean> {
-  try {
-    return await page.locator(selector).first().isVisible()
-  } catch {
-    return false
-  }
 }
 
 async function selectStableValue(page: Page, selector: string, value: string): Promise<void> {
@@ -60,6 +52,113 @@ async function bothSelectionsApplied(page: Page, officeValue: string): Promise<b
     .catch(() => false)
 }
 
+interface ButtonLabelRule {
+  mustMatch?: RegExp
+  mustNotMatch?: RegExp
+}
+
+async function findActionButton(
+  page: Page,
+  selector: string,
+  rule: ButtonLabelRule
+): Promise<Locator | null> {
+  const candidates = page.locator(selector)
+  const count = await candidates.count().catch(() => 0)
+  const matches: Locator[] = []
+
+  for (let index = 0; index < count; index += 1) {
+    const candidate = candidates.nth(index)
+    const visible = await candidate.isVisible().catch(() => false)
+    const enabled = await candidate.isEnabled().catch(() => false)
+    if (!visible || !enabled) continue
+
+    const value = (await candidate.getAttribute('value').catch(() => null)) ?? ''
+    const text = (await candidate.innerText().catch(() => '')) ?? ''
+    const label = `${value} ${text}`.trim()
+    if (label.length === 0) continue
+    if (rule.mustMatch && !rule.mustMatch.test(label)) continue
+    if (rule.mustNotMatch && rule.mustNotMatch.test(label)) continue
+    matches.push(candidate)
+  }
+
+  return matches.length === 1 ? matches[0] : null
+}
+
+async function assertFormValid(page: Page, stage: string): Promise<void> {
+  const state = await page
+    .evaluate((scopeSelector) => {
+      const scoped = document.querySelector(scopeSelector) as HTMLElement | null
+      const form = scoped?.closest('form')
+      if (!form) {
+        return {
+          formFound: false,
+          invalidIds: [] as string[],
+          nameHasDigits: false,
+          nameHasSpecialChars: false
+        }
+      }
+
+      const invalidIds = Array.from(form.querySelectorAll(':invalid'))
+        .filter((element) => {
+          const input = element as HTMLInputElement
+          return !(
+            input.id === 'txtDesCitado' &&
+            input.validity.patternMismatch &&
+            !input.validity.valueMissing
+          )
+        })
+        .map((element) => (element as HTMLElement).id)
+        .filter((id) => id.length > 0)
+
+      const name = form.querySelector('#txtDesCitado') as HTMLInputElement | null
+      const nameValue = name?.value ?? ''
+
+      return {
+        formFound: true,
+        invalidIds,
+        nameHasDigits: /\d/.test(nameValue),
+        nameHasSpecialChars: /[!¿¡@#$%^&*()_+=\[\]{};':"\\|,.<>\/?]+/.test(nameValue)
+      }
+    }, SEL.documentNumber)
+    .catch(() => ({
+      formFound: false,
+      invalidIds: [] as string[],
+      nameHasDigits: false,
+      nameHasSpecialChars: false
+    }))
+
+  if (!state.formFound) {
+    throw new TimeoutError(stage, 'No se ha encontrado el formulario de datos personales.')
+  }
+  if (state.nameHasDigits || state.nameHasSpecialChars) {
+    throw new TimeoutError(
+      stage,
+      'El nombre y apellidos no puede contener números ni caracteres especiales.'
+    )
+  }
+  if (state.invalidIds.length > 0) {
+    throw new TimeoutError(
+      stage,
+      `El formulario no supera la validación. Revisa los campos: ${state.invalidIds.join(', ') || 'desconocidos'}.`
+    )
+  }
+}
+
+async function fillAndBlur(
+  page: Page,
+  selector: string,
+  value: string,
+  stage: string
+): Promise<void> {
+  const field = page.locator(selector)
+  await field.fill(value)
+  await field.press('Tab')
+  const actual = await field.inputValue()
+  if (actual !== value) {
+    throw new TimeoutError(stage, 'Un campo obligatorio no conserva el valor introducido.')
+  }
+}
+
 export async function runProvinceSelection(page: Page): Promise<void> {
   await selectStableValue(page, SEL.provinceSelect, SEL.madridOptionValue)
   await page.locator(SEL.acceptButton).click()
@@ -95,24 +194,27 @@ export async function applyDocumentType(
   page: Page,
   documentType: ProcedureApplicantData['documentType']
 ): Promise<void> {
-  const radio =
-    documentType === 'DNI' ? SEL.documentTypeDni : SEL.documentTypePassport
-  const expected =
-    documentType === 'DNI'
-      ? { maxLength: 9, title: 'D.N.I.' }
-      : { maxLength: 14, title: 'PASAPORTE' }
+  const radio = documentType === 'DNI' ? SEL.documentTypeDni : SEL.documentTypePassport
+  const expected = documentType === 'DNI' ? { maxLength: 9, title: 'D.N.I.' } : { maxLength: 14, title: 'PASAPORTE' }
 
   await page.locator(radio).check()
+  await page.locator(radio).press('Tab')
 
   try {
     await page.waitForFunction(
-      ({ selector, maxLength, title }) => {
-        const input = document.querySelector(selector) as HTMLInputElement | null
-        if (!input) return false
+      ({ radioSelector, documentSelector, maxLength, title }) => {
+        const selected = document.querySelector(radioSelector) as HTMLInputElement | null
+        const input = document.querySelector(documentSelector) as HTMLInputElement | null
+        if (!selected?.checked || !input || input.maxLength !== maxLength) return false
         const currentTitle = (input.getAttribute('title') ?? '').trim().toUpperCase()
-        return input.maxLength === maxLength && currentTitle.includes(title)
+        return currentTitle === '' || currentTitle.includes(title)
       },
-      { selector: SEL.documentNumber, maxLength: expected.maxLength, title: expected.title },
+      {
+        radioSelector: radio,
+        documentSelector: SEL.documentNumber,
+        maxLength: expected.maxLength,
+        title: expected.title
+      },
       { timeout: 10000 }
     )
   } catch {
@@ -127,6 +229,15 @@ export async function selectNationality(page: Page, code: string): Promise<void>
   const select = page.locator(SEL.nationalitySelect)
   try {
     await select.selectOption(code)
+    await select.press('Tab')
+    await page.waitForFunction(
+      ({ selector, expected }) => {
+        const element = document.querySelector(selector) as HTMLSelectElement | null
+        return element !== null && element.value === expected
+      },
+      { selector: SEL.nationalitySelect, expected: code },
+      { timeout: 10000 }
+    )
   } catch {
     throw new TimeoutError(
       'personal-data',
@@ -140,9 +251,9 @@ export async function fillPersonalDataFields(
   applicant: ProcedureApplicantData
 ): Promise<void> {
   await applyDocumentType(page, applicant.documentType)
-  await page.locator(SEL.documentNumber).fill(applicant.documentNumber.trim())
-  await page.locator(SEL.fullName).fill(applicant.fullName.trim())
-  await page.locator(SEL.birthYear).fill(String(applicant.birthYear))
+  await fillAndBlur(page, SEL.documentNumber, applicant.documentNumber.trim(), 'personal-data')
+  await fillAndBlur(page, SEL.fullName, applicant.fullName.trim(), 'personal-data')
+  await fillAndBlur(page, SEL.birthYear, String(applicant.birthYear), 'personal-data')
   await selectNationality(page, applicant.nationalityCode)
 }
 
@@ -159,7 +270,31 @@ export async function runPersonalData(
 ): Promise<void> {
   await fillPersonalDataFields(page, applicant)
   await assertNoUnknownRequiredFields(page)
-  await page.locator(SEL.acceptButton).click()
+  await assertFormValid(page, 'personal-data')
+
+  const advance = await findActionButton(page, SEL.personalDataSubmitButton, {
+    mustNotMatch: /solicitar\s+cita/i
+  })
+  if (!advance) {
+    throw new TimeoutError(
+      'personal-data',
+      'No se ha encontrado el botón de avance de datos personales.'
+    )
+  }
+
+  await page.bringToFront().catch(() => undefined)
+  await page.evaluate(() => window.dispatchEvent(new Event('resize'))).catch(() => undefined)
+  await advance.scrollIntoViewIfNeeded()
+  await advance.click()
+  await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => undefined)
+}
+
+export async function isPersonalDataAdvanceVisible(page: Page): Promise<boolean> {
+  return (
+    (await findActionButton(page, SEL.personalDataSubmitButton, {
+      mustNotMatch: /solicitar\s+cita/i
+    })) !== null
+  )
 }
 
 export async function runAppointmentRequest(page: Page): Promise<void> {
@@ -167,9 +302,23 @@ export async function runAppointmentRequest(page: Page): Promise<void> {
     url: page.url(),
     windowCount: page.context().pages().filter((candidate) => !candidate.isClosed()).length
   })
-  await page.locator(SEL.requestAppointmentButton).click()
+
+  const request = await findActionButton(page, SEL.requestAppointmentButton, {
+    mustMatch: /solicitar\s+cita/i
+  })
+  if (!request) {
+    throw new TimeoutError(
+      'appointment-request',
+      'No se ha encontrado el botón «Solicitar Cita» en la pantalla actual.'
+    )
+  }
+  await request.click()
 }
 
 export async function isRequestButtonVisible(page: Page): Promise<boolean> {
-  return isVisible(page, SEL.requestAppointmentButton)
+  return (
+    (await findActionButton(page, SEL.requestAppointmentButton, {
+      mustMatch: /solicitar\s+cita/i
+    })) !== null
+  )
 }

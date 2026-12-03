@@ -37,9 +37,14 @@ describe('validación de solicitantes', () => {
     expect(result.valid).toBe(true)
   })
 
-  it('rechaza años fuera de rango', () => {
+  it('rechaza años fuera de rango o en el futuro', () => {
     expect(validateApplicantInput({ ...valid, birthYear: 1899 }).valid).toBe(false)
-    expect(validateApplicantInput({ ...valid, birthYear: 3000 }).valid).toBe(false)
+    expect(
+      validateApplicantInput({ ...valid, birthYear: new Date().getFullYear() + 1 }).valid
+    ).toBe(false)
+    expect(
+      validateApplicantInput({ ...valid, birthYear: new Date().getFullYear() }).valid
+    ).toBe(true)
   })
 
   it('exige nacionalidad distinta del placeholder', () => {

@@ -52,8 +52,8 @@ export class ApplicantRepository {
         input.documentType,
         this.cipher.encrypt(input.documentNumber.trim()),
         input.birthYear,
-        input.nationalityCode,
-        this.cipher.encrypt(input.nationalityLabel),
+        input.nationalityCode.trim(),
+        this.cipher.encrypt(input.nationalityLabel.trim()),
         now,
         now
       )
@@ -63,6 +63,8 @@ export class ApplicantRepository {
       ...input,
       fullName: input.fullName.trim(),
       documentNumber: input.documentNumber.trim(),
+      nationalityCode: input.nationalityCode.trim(),
+      nationalityLabel: input.nationalityLabel.trim(),
       createdAt: now,
       updatedAt: now
     }
@@ -82,8 +84,8 @@ export class ApplicantRepository {
         input.documentType,
         this.cipher.encrypt(input.documentNumber.trim()),
         input.birthYear,
-        input.nationalityCode,
-        this.cipher.encrypt(input.nationalityLabel),
+        input.nationalityCode.trim(),
+        this.cipher.encrypt(input.nationalityLabel.trim()),
         now,
         id
       )

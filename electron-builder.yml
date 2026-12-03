@@ -14,11 +14,12 @@ files:
 
 asarUnpack:
   - resources/**
+  - node_modules/better-sqlite3/build/Release/*.node
 
 win:
   target:
     - target: nsis
-      arch: [x64, arm64]
+      arch: [x64]
 
 nsis:
   oneClick: false

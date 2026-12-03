@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { createNoopLogger } from '@core/logger'
 import { detectBlockingState } from '@core/automation/screen'
-import { UnknownRequiredFieldError } from '@core/errors'
+import { TimeoutError, UnknownRequiredFieldError } from '@core/errors'
 import type { ProcedureApplicantData, StageContext } from '@procedures/contract'
 import {
   isAppointmentRequestScreen,
@@ -17,7 +17,9 @@ import {
 import {
   applyDocumentType,
   assertNoUnknownRequiredFields,
-  fillPersonalDataFields
+  fillPersonalDataFields,
+  runAppointmentRequest,
+  runPersonalData
 } from '@procedures/madrid/policia-asignacion-nie/navigation'
 import {
   classifyOutcomeSignals,
@@ -78,15 +80,17 @@ describe('detección de pantallas simuladas', () => {
     await page.close()
   })
 
-  it('detecta la pantalla de datos personales', async () => {
+  it('detecta la pantalla de datos personales y no la confunde con Solicitar Cita', async () => {
     const page = await loadFixture('personal-data.html')
     expect(await isPersonalDataScreen(page)).toBe(true)
+    expect(await isAppointmentRequestScreen(page)).toBe(false)
     await page.close()
   })
 
-  it('detecta la pantalla de solicitud de cita', async () => {
+  it('detecta la pantalla de solicitud de cita y no la confunde con datos personales', async () => {
     const page = await loadFixture('appointment-request.html')
     expect(await isAppointmentRequestScreen(page)).toBe(true)
+    expect(await isPersonalDataScreen(page)).toBe(false)
     expect(await isNoAppointmentsScreen(page)).toBe(false)
     await page.close()
   })
@@ -99,6 +103,13 @@ describe('resultado de disponibilidad', () => {
 
     const outcome = await detectMadridNieOutcome(page, context)
     expect(outcome.kind).toBe('no_appointments')
+    await page.close()
+  })
+
+  it('no interpreta como disponibilidad una pantalla sin cambios', async () => {
+    const page = await loadFixture('appointment-request.html')
+    const outcome = await detectMadridNieOutcome(page, context, { timeoutMs: 1200 })
+    expect(outcome.kind).toBe('unknown_screen')
     await page.close()
   })
 
@@ -175,6 +186,96 @@ describe('datos personales y tipos de documento', () => {
     expect(await page.inputValue('#txtDesCitado')).toBe('Ana Pérez Gómez')
     expect(await page.inputValue('#txtAnnoCitado')).toBe('1990')
     expect(await page.inputValue('#txtPaisNac')).toBe('2')
+    await page.close()
+  })
+
+  it('pulsa el botón de avance correcto y dispara input, change y blur', async () => {
+    const page = await loadFixture('personal-data.html')
+    await runPersonalData(page, { ...applicant, documentType: 'DNI', documentNumber: '12345678Z' })
+
+    const result = await page.evaluate(() => {
+      const state = window as unknown as {
+        __advanceClicked: boolean
+        __formValidAtClick: boolean
+        __events: { input: number; change: number; blur: number }
+      }
+      return {
+        advanceClicked: state.__advanceClicked,
+        formValidAtClick: state.__formValidAtClick,
+        events: state.__events
+      }
+    })
+
+    expect(result.advanceClicked).toBe(true)
+    expect(result.formValidAtClick).toBe(true)
+    expect(result.events.input).toBeGreaterThanOrEqual(3)
+    expect(result.events.change).toBeGreaterThanOrEqual(4)
+    expect(result.events.blur).toBeGreaterThanOrEqual(4)
+    await page.close()
+  })
+
+  it('rechaza nombres con caracteres que el portal no admite', async () => {
+    const page = await loadFixture('personal-data.html')
+
+    await expect(
+      runPersonalData(page, {
+        ...applicant,
+        documentType: 'DNI',
+        documentNumber: '12345678Z',
+        fullName: 'Ana Pérez Gómez!'
+      })
+    ).rejects.toThrow(/nombre y apellidos no puede contener/i)
+
+    await page.close()
+  })
+
+  it('no pulsa un #btnEnviar de «Solicitar Cita» desde la pantalla de datos personales', async () => {
+    const page = await browser.newPage()
+    await page.setContent(`
+      <form>
+        <input type="radio" id="rdbTipoDocDni" checked />
+        <input id="txtIdCitado" maxlength="9" required />
+        <input id="txtDesCitado" maxlength="50" required />
+        <input id="txtAnnoCitado" type="number" min="1900" max="2999" required />
+        <select id="txtPaisNac" required>
+          <option value="0">Seleccionar ...</option>
+          <option value="2">MARRUECOS</option>
+        </select>
+        <input type="button" id="btnEnviar" value="Solicitar Cita" />
+      </form>
+    `)
+    await page.evaluate(() => {
+      ;(window as unknown as { __clicked: boolean }).__clicked = false
+      document.getElementById('btnEnviar')?.addEventListener('click', () => {
+        ;(window as unknown as { __clicked: boolean }).__clicked = true
+      })
+    })
+
+    await expect(
+      runPersonalData(page, { ...applicant, documentType: 'DNI', documentNumber: '12345678Z' })
+    ).rejects.toBeInstanceOf(TimeoutError)
+    expect(await page.evaluate(() => (window as unknown as { __clicked: boolean }).__clicked)).toBe(
+      false
+    )
+    await page.close()
+  })
+
+  it('pulsa exactamente el botón «Solicitar Cita»', async () => {
+    const page = await loadFixture('appointment-request.html')
+    await page.evaluate(() => {
+      ;(window as unknown as { __clicked: string[] }).__clicked = []
+      for (const button of Array.from(document.querySelectorAll<HTMLInputElement>('#btnEnviar'))) {
+        button.addEventListener('click', () => {
+          ;(window as unknown as { __clicked: string[] }).__clicked.push(button.value)
+        })
+      }
+    })
+
+    await runAppointmentRequest(page)
+    const clicked = await page.evaluate(
+      () => (window as unknown as { __clicked: string[] }).__clicked
+    )
+    expect(clicked).toEqual(['Solicitar Cita'])
     await page.close()
   })
 

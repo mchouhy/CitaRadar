@@ -15,8 +15,10 @@ export const MADRID_NIE_SELECTORS = {
   fullName: 'input#txtDesCitado',
   birthYear: 'input#txtAnnoCitado',
   nationalitySelect: 'select#txtPaisNac',
+  personalDataSubmitButton: 'input#btnEnviar',
   requestAppointmentButton: 'input#btnEnviar',
-  noAppointmentsMessage: 'p.mf-msg__info'
+  noAppointmentsMessage: 'p.mf-msg__info',
+  portalErrorText: '.mf-msg__error, .alert, [role="alert"]'
 } as const
 
 export const PERSONAL_DATA_KNOWN_FIELDS = [

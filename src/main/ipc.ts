@@ -31,6 +31,14 @@ export function registerIpcHandlers(context: AppContext): void {
           await context.runner.stop(activeId)
         }
       }
+      if (context.runner.getActiveId() === null && context.runner.isBrowserOpen()) {
+        const hasFoundSession = context.repositories.monitorings
+          .list()
+          .some((monitoring) => monitoring.applicantId === id && monitoring.status === 'found')
+        if (hasFoundSession) {
+          await context.runner.closeBrowser()
+        }
+      }
       context.applicantService.remove(id)
     })
   )
@@ -43,8 +51,14 @@ export function registerIpcHandlers(context: AppContext): void {
   )
   ipcMain.handle(IPC.monitorings.remove, (_event, id: string) =>
     safeHandler(async () => {
-      if (context.runner.getActiveId() === id) {
+      const activeId = context.runner.getActiveId()
+      if (activeId === id) {
         await context.runner.stop(id)
+      } else if (activeId === null && context.runner.isBrowserOpen()) {
+        const monitoring = context.repositories.monitorings.getById(id)
+        if (monitoring?.status === 'found') {
+          await context.runner.closeBrowser()
+        }
       }
       context.monitoringService.remove(id)
     })
@@ -87,13 +101,17 @@ export function registerIpcHandlers(context: AppContext): void {
 
   context.events.onMonitoringUpdate((update) => {
     for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.send(IPC.events.monitoringUpdate, update)
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(IPC.events.monitoringUpdate, update)
+      }
     }
   })
 
   context.events.onNotification((notification) => {
     for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.send(IPC.events.notification, notification)
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(IPC.events.notification, notification)
+      }
     }
   })
 }

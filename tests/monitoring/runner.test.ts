@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import type { BrowserSession } from '@core/browser/browser-manager'
 import type { BrowserManager } from '@core/browser/browser-manager'
 import type { AutomationEngine } from '@core/automation/engine'
-import { CaptchaDetectedError } from '@core/errors'
+import {
+  CaptchaDetectedError,
+  NavigationError,
+  TimeoutError,
+  UnknownRequiredFieldError
+} from '@core/errors'
 import { createNoopLogger } from '@core/logger'
 import type { Logger } from '@core/logger'
 import type { Notifier } from '@core/notifications/notifier'
@@ -80,13 +85,18 @@ function createRunner(
     checks: NewCheck[]
     notifications: AppNotification[]
   },
-  sessionFactory: () => ReturnType<typeof createSession>
+  sessionFactory: () => ReturnType<typeof createSession>,
+  overrides: {
+    sessionOpener?: () => Promise<BrowserSession>
+    checksAdd?: (input: NewCheck) => CheckResult
+  } = {}
 ) {
   const monitoring = createMonitoring()
   const fakeSession = sessionFactory()
 
   const monitorings = {
     getById: () => monitoring,
+    list: () => [monitoring],
     updateStatus: (_id: string, patch: StatusPatch) => {
       records.statuses.push(patch.status)
       Object.assign(monitoring, patch)
@@ -94,10 +104,19 @@ function createRunner(
   }
 
   let opened = false
+  let reserved = false
   const browser = {
+    tryReserve: () => {
+      if (reserved || (opened && !fakeSession.isClosed())) return false
+      reserved = true
+      return true
+    },
+    release: () => {
+      reserved = false
+    },
     openSession: async () => {
       opened = true
-      return fakeSession.session
+      return overrides.sessionOpener ? overrides.sessionOpener() : fakeSession.session
     },
     closeCurrent: async () => {
       opened = false
@@ -121,10 +140,12 @@ function createRunner(
     monitorings,
     applicants: { getById: () => applicant },
     checks: {
-      add: (input: NewCheck) => {
-        records.checks.push(input)
-        return { id: 'check-1', ...input } satisfies CheckResult
-      }
+      add:
+        overrides.checksAdd ??
+        ((input: NewCheck) => {
+          records.checks.push(input)
+          return { id: 'check-1', ...input } satisfies CheckResult
+        })
     },
     notifier,
     logger,
@@ -193,7 +214,7 @@ describe('MonitorRunner', () => {
     await fakeSession.session.close()
   })
 
-  it('cierra el navegador y pide intervención ante un CAPTCHA', async () => {
+  it('pide intervención ante un CAPTCHA y conserva el navegador', async () => {
     const records: {
       statuses: MonitoringStatus[]
       checks: NewCheck[]
@@ -221,7 +242,11 @@ describe('MonitorRunner', () => {
 
     expect(monitoring.status).toBe('needs_intervention')
     expect(records.checks[0].outcome).toBe('captcha')
+    expect(fakeSession.isClosed()).toBe(false)
+
+    await runner.closeBrowser()
     expect(fakeSession.isClosed()).toBe(true)
+    expect(monitoring.status).toBe('stopped')
   })
 
   it('impide dos sesiones simultáneas', async () => {
@@ -257,5 +282,210 @@ describe('MonitorRunner', () => {
     await runner.start(monitoring.id)
     await expect(runner.start('otra-monitorizacion')).rejects.toThrow()
     await runner.dispose()
+  })
+
+  it('clasifica campos obligatorios desconocidos como pantalla desconocida', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const { runner, monitoring, fakeSession } = createRunner(
+      {
+        run: async () => {
+          throw new UnknownRequiredFieldError(['nuevoCampo'])
+        }
+      } as unknown as AutomationEngine,
+      records,
+      createSession
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => records.checks.length === 1 && !runner.isBusy())
+
+    expect(records.checks[0].outcome).toBe('unknown_screen')
+    expect(monitoring.status).toBe('needs_intervention')
+    expect(fakeSession.isClosed()).toBe(false)
+
+    await runner.closeBrowser()
+    expect(fakeSession.isClosed()).toBe(true)
+    expect(monitoring.status).toBe('stopped')
+  })
+
+  it('no ejecuta el motor si se detiene durante la apertura de sesión', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const fakeSession = createSession()
+    let openerStarted = false
+    let resolveOpen!: (session: BrowserSession) => void
+    const openPromise = new Promise<BrowserSession>((resolve) => {
+      resolveOpen = resolve
+    })
+    let engineCalled = false
+
+    const { runner, monitoring } = createRunner(
+      {
+        run: async () => {
+          engineCalled = true
+          throw new Error('El motor no debería ejecutarse')
+        }
+      } as unknown as AutomationEngine,
+      records,
+      () => fakeSession,
+      {
+        sessionOpener: () => {
+          openerStarted = true
+          return openPromise
+        }
+      }
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => openerStarted)
+    await runner.stop(monitoring.id)
+    resolveOpen(fakeSession.session)
+    await waitFor(() => fakeSession.isClosed())
+
+    expect(engineCalled).toBe(false)
+    expect(records.checks).toHaveLength(0)
+    expect(monitoring.status).toBe('stopped')
+  })
+
+  it('persiste un estado de error si falla el bucle', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const { runner, monitoring, fakeSession } = createRunner(
+      {
+        run: async (
+          _procedure: ProcedureDefinition,
+          _context: StageContext,
+          session: BrowserSession
+        ) => ({
+          outcome: { kind: 'no_appointments', message: 'Sin citas' },
+          lastStage: 'appointment-request',
+          page: session.page,
+          session
+        })
+      } as unknown as AutomationEngine,
+      records,
+      createSession,
+      {
+        checksAdd: () => {
+          throw new Error('fallo de persistencia')
+        }
+      }
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => records.statuses.includes('error') && !runner.isBusy())
+
+    expect(monitoring.status).toBe('error')
+    expect(monitoring.lastOutcome).toBe('error')
+    expect(monitoring.lastError).toContain('error interno')
+    expect(fakeSession.isClosed()).toBe(true)
+  })
+
+  it('no cierra el navegador ante un error de navegación y reintenta', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const { runner, monitoring, fakeSession } = createRunner(
+      {
+        run: async () => {
+          throw new NavigationError('No se ha podido acceder a la página inicial del portal.', {
+            stage: 'entry',
+            reason: 'net::ERR_CONNECTION_RESET'
+          })
+        }
+      } as unknown as AutomationEngine,
+      records,
+      createSession
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => records.checks.length === 1 && monitoring.status === 'waiting')
+
+    expect(records.checks[0].outcome).toBe('navigation_error')
+    expect(records.checks[0].stage).toBe('entry')
+    expect(fakeSession.isClosed()).toBe(false)
+    expect(monitoring.status).toBe('waiting')
+
+    await runner.stop(monitoring.id)
+    expect(fakeSession.isClosed()).toBe(true)
+    expect(monitoring.status).toBe('stopped')
+  })
+
+  it('cierra la sesión conservada y devuelve la monitorización a detenida', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const { runner, monitoring, fakeSession } = createRunner(
+      {
+        run: async (
+          _procedure: ProcedureDefinition,
+          _context: StageContext,
+          session: BrowserSession
+        ) => ({
+          outcome: { kind: 'availability', message: 'Posible disponibilidad' },
+          lastStage: 'appointment-request',
+          page: session.page,
+          session
+        })
+      } as unknown as AutomationEngine,
+      records,
+      createSession
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => monitoring.status === 'found' && !runner.isBusy())
+    expect(fakeSession.isClosed()).toBe(false)
+
+    await runner.closeBrowser()
+
+    expect(fakeSession.isClosed()).toBe(true)
+    expect(monitoring.status).toBe('stopped')
+    expect(records.statuses).toContain('stopped')
+  })
+
+  it('conserva la etapa y la URL al registrar un timeout', async () => {
+    const records: {
+      statuses: MonitoringStatus[]
+      checks: NewCheck[]
+      notifications: AppNotification[]
+    } = { statuses: [], checks: [], notifications: [] }
+
+    const { runner, monitoring } = createRunner(
+      {
+        run: async () => {
+          throw new TimeoutError('personal-data')
+        }
+      } as unknown as AutomationEngine,
+      records,
+      createSession
+    )
+
+    await runner.start(monitoring.id)
+    await waitFor(() => records.checks.length === 1)
+
+    expect(records.checks[0].outcome).toBe('timeout')
+    expect(records.checks[0].stage).toBe('personal-data')
+    expect(records.checks[0].url).toContain('icpplus')
+
+    await runner.stop(monitoring.id)
   })
 })

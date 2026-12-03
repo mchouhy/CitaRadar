@@ -8,7 +8,7 @@ CitaRadar es una aplicación de escritorio multiplataforma para monitorizar la d
 
 La primera implementación cubre **Madrid · Policía Nacional · POLICIA-ASIGNACIÓN DE N.I.E. (`4031`)**. El motor recorre el flujo, detecta si hay citas y se detiene cuando encuentra una señal de posible disponibilidad.
 
-> **Estado:** implementación funcional en local, con pruebas automáticas sobre HTML simulado. **El flujo no se ha validado todavía contra el portal real.** No se automatiza la reserva.
+> **Estado:** implementación funcional en local, con pruebas automáticas sobre HTML simulado y un smoke real opcional. **Validado contra el portal real hasta el formulario de datos personales**; no se ha enviado un formulario real ni se ha validado la solicitud de cita completa. No se automatiza la reserva.
 
 ---
 
@@ -20,7 +20,7 @@ La primera implementación cubre **Madrid · Policía Nacional · POLICIA-ASIGNA
 - 🔔 **Notificaciones nativas** al detectar disponibilidad.
 - 🌐 **Navegador visible** (Playwright + perfil propio) para seguimiento y continuación manual.
 - 🛑 **Parada segura** ante CAPTCHA, bloqueo, sesión expirada, pantalla desconocida o campo nuevo.
-- 🔒 **Sesión conservada** tras disponibilidad: hay que cerrar el navegador antes de iniciar otra monitorización o refrescar países.
+- 🔒 **Sesión conservada** tras disponibilidad o ante un error de navegación/intervención: hay que cerrar el navegador antes de iniciar otra monitorización o refrescar países. Al cerrarla, la monitorización vuelve a estado detenido.
 - 🧾 **Historial de comprobaciones** con capturas de diagnóstico cuando aplica.
 - 🔐 **Privacidad local**: cifrado AES-256-GCM y clave protegida con `safeStorage` cuando está disponible.
 - 🧩 **Arquitectura por procedimientos** para añadir nuevas provincias y trámites.
@@ -108,9 +108,17 @@ npm test
 npm run build
 ```
 
-Estado actual: **36 pruebas en 6 archivos**, sobre fixtures HTML que reproducen las pantallas conocidas. Incluyen cifrado, repositorios SQLite, reglas de decisión, detección de pantallas, tipos de documento, campos desconocidos, CAPTCHA, parada del runner y conservación del navegador.
+Estado actual: **71 pruebas automáticas en 14 archivos**, sobre fixtures HTML que reproducen las pantallas conocidas, más **1 smoke real opcional desactivado por defecto**. Incluyen cifrado y persistencia en disco, repositorios SQLite, CRUD de solicitantes, configuración, servicio de monitorizaciones, reglas de decisión, detección de pantallas, campos desconocidos, CAPTCHA, parada y recuperación del runner, reserva del navegador, errores HTTP de entrada, eventos y conservación/cierre de la sesión.
 
 > Las pruebas con Playwright necesitan Chromium: `npm run playwright:install`.
+
+El smoke real recorre provincia, oficina, trámite y llegada al formulario de datos personales, sin rellenarlo ni enviarlo:
+
+```powershell
+$env:PORTAL_SMOKE='1'; npx vitest run tests/manual/portal-smoke.test.ts
+```
+
+El portal rechaza Chromium en modo headless con HTTP `403` (`Intrusion Prevention Violation`). CitaRadar usa navegador visible, que sí carga el portal.
 
 ## 🗂️ Arquitectura
 
@@ -127,6 +135,7 @@ src/
   shared/        tipos, constantes, contrato IPC y validación compartida
 tests/
   fixtures/      pantallas HTML simuladas
+  manual/        smoke real opcional contra el portal
 docs/
   procedures/    documentación de cada procedimiento
 ```
@@ -162,6 +171,7 @@ Principios:
 - [x] Historial de comprobaciones.
 - [x] Pruebas simuladas y documentación del procedimiento.
 - [x] Configuración de empaquetado con electron-builder.
+- [x] Smoke real hasta el formulario de datos personales.
 - [ ] Generación y prueba de instaladores en Windows y macOS.
 - [ ] Validación manual del flujo completo contra el portal real.
 - [ ] Empaquetado de navegadores Playwright en el instalador.

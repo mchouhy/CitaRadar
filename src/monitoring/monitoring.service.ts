@@ -68,6 +68,24 @@ export class MonitoringService {
     return monitoring
   }
 
+  reconcileInterrupted(): void {
+    for (const monitoring of this.repositories.monitorings.list()) {
+      if (
+        monitoring.status === 'running' ||
+        monitoring.status === 'waiting' ||
+        monitoring.status === 'found'
+      ) {
+        this.repositories.monitorings.updateStatus(monitoring.id, {
+          status: 'stopped',
+          lastError: null
+        })
+        this.logger.warn('Monitorización interrumpida marcada como detenida', {
+          monitoringId: monitoring.id
+        })
+      }
+    }
+  }
+
   remove(id: string): void {
     this.repositories.monitorings.remove(id)
     this.logger.info('Monitorización eliminada', { monitoringId: id })
